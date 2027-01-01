@@ -4,7 +4,7 @@ Lernseite für Biologie und Holz im 1. Semester: 15 Lektionen von null an, Karte
 
 **Seite öffnen:** https://julian-sc08.github.io/Bio-Trainer-/
 
-- Der Fortschritt wird automatisch in einem privaten GitHub-Repository gespeichert und ist auf allen Geräten gleich. Dafür gibt man auf jedem Gerät einmal den Lernschlüssel ein. Der Schlüssel steht nicht im Code.
+- Der Fortschritt wird automatisch hier im Repository gespeichert (Zweig `fortschritt`) und ist auf allen Geräten gleich. Dafür gibt man auf jedem Gerät einmal den Lernschlüssel ein. Der Schlüssel steht nicht im Code.
 - Auf der Startseite unter „Dein Fortschritt“ kannst du ihn zurücksetzen.
 - Auf dem iPhone oder iPad: in Safari teilen und „Zum Home-Bildschirm“ wählen. Dann öffnet sich die Seite wie eine App.
 

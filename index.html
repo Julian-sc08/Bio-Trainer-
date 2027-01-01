@@ -1162,9 +1162,9 @@ const tagVon = s => { const [j, m, t] = s.split('-').map(Number); return Math.fl
 const PRUEF = '2027-01-23';
 let S = laden('bio-stand', null) || { p: {}, d: null, dt: 0, x: [] };
 S.p ||= {}; S.x ||= [];
-// Ein Fortschritt für alle Geräte: Datei im privaten GitHub-Repo, wie beim Planer.
+// Ein Fortschritt für alle Geräte: Datei im öffentlichen Repo dieser Seite (Zweig fortschritt), wie beim Planer.
 // Auf dem Gerät liegt nur eine Kopie, damit es auch ohne Netz weitergeht. Im Claude-Artefakt speichert stattdessen das Konto.
-const LAGER = 'https://api.github.com/repos/Julian-sc08/Lernstand/contents/' + 'bio-stand' + '.json';
+const LAGER = 'https://api.github.com/repos/Julian-sc08/Bio-Trainer-/contents/' + 'bio-stand' + '.json';
 let schluesselGh = '', wolke = null, timer = 0, laeuft = false, nochmal = false, offen = false, gitSha = null, abgleichZeit = 0, abgleichInfo = '', keyFehler = '';
 try { schluesselGh = localStorage.getItem('lern-schluessel') || ''; } catch { }
 const imArtefakt = !!window.claude;
@@ -1175,7 +1175,7 @@ const merke = () => { S.z = Date.now(); offen = true; sichern('bio-stand', S); c
 const fuerLager = () => JSON.stringify({ p: S.p, l: S.l || {}, x: S.x, d: S.d, dt: S.dt, r: S.r || 0 });
 const ghKopf = () => ({ Authorization: 'Bearer ' + schluesselGh, Accept: 'application/vnd.github+json' });
 async function ghHolen() { // -> Text der Datei oder null, wenn es sie noch nicht gibt
-  const a = await fetch(LAGER + '?t=' + Date.now(), { headers: ghKopf(), cache: 'no-store' });
+  const a = await fetch(LAGER + '?ref=fortschritt&t=' + Date.now(), { headers: ghKopf(), cache: 'no-store' });
   if (a.status === 404) { const repo = await fetch(LAGER.split('/contents/')[0], { headers: ghKopf(), cache: 'no-store' }); if (repo.status === 401) throw { key: 'ungueltig' }; if (!repo.ok) throw { key: 'repo' }; gitSha = null; return null; }
   if (a.status === 401) throw { key: 'ungueltig' }; if (!a.ok) throw new Error(a.status);
   const j = await a.json(); gitSha = j.sha; return atob(j.content.replace(/\s/g, ''));
@@ -1189,7 +1189,7 @@ async function abgleich(schnell) { // holen, zusammenführen, bei Unterschied sp
       const vorher = fuerLager(), fern = await ghHolen(); if (fern) { let b = null; try { b = JSON.parse(fern); } catch { } vereinen(b); }
       const neu = fuerLager(); offen = false; if (neu !== vorher) { sichern('bio-stand', S); auffrischen(); }
       if (neu === fern) break;
-      const a = await fetch(LAGER, { method: 'PUT', headers: ghKopf(), keepalive: !!schnell && neu.length < 40000, body: JSON.stringify({ message: 'Lernstand ' + 'bio-stand', content: btoa(neu), ...(gitSha ? { sha: gitSha } : {}) }) });
+      const a = await fetch(LAGER, { method: 'PUT', headers: ghKopf(), keepalive: !!schnell && neu.length < 40000, body: JSON.stringify({ branch: 'fortschritt', message: 'Lernstand ' + 'bio-stand', content: btoa(neu), ...(gitSha ? { sha: gitSha } : {}) }) });
       if (a.ok) break; offen = true;
       if (a.status === 401) throw { key: 'ungueltig' }; if (a.status === 403 || a.status === 404) throw { key: 'rechte' };
       if (![409, 422].includes(a.status) || v > 3) throw new Error(a.status); // 409: ein anderes Gerät war schneller, neu holen
@@ -1197,7 +1197,7 @@ async function abgleich(schnell) { // holen, zusammenführen, bei Unterschied sp
     abgleichZeit = Date.now(); abgleichInfo = 'Auf GitHub gespeichert, zuletzt um ' + uhrzeit(abgleichZeit) + ' Uhr.'; keyFehler = '';
   } catch (e) {
     offen = true;
-    if (e && e.key) { keyFehler = { ungueltig: 'Dieser Schlüssel gilt nicht oder ist abgelaufen.', repo: 'Der Schlüssel findet das Repository „Lernstand“ nicht. Gibt es das Repository schon, und ist es beim Schlüssel ausgewählt?', rechte: 'Der Schlüssel darf lesen, aber nicht speichern. Er braucht bei „Contents“ die Einstellung „Read and write“.' }[e.key]; abgleichInfo = 'Nicht auf GitHub gespeichert. ' + keyFehler; if (ansicht === 'start') zeige(); }
+    if (e && e.key) { keyFehler = { ungueltig: 'Dieser Schlüssel gilt nicht oder ist abgelaufen.', repo: 'Der Speicherort auf GitHub wurde nicht gefunden.', rechte: 'Der Schlüssel darf hier nicht speichern. Beim Erstellen müssen „VWL-J“ und „Bio-Trainer-“ ausgewählt sein und „Contents“ auf „Read and write“ stehen.' }[e.key]; abgleichInfo = 'Nicht auf GitHub gespeichert. ' + keyFehler; if (ansicht === 'start') zeige(); }
     else { abgleichInfo = navigator.onLine === false ? 'Ohne Internet. Wird nachgeholt, sobald du wieder online bist.' : 'GitHub ist gerade nicht erreichbar. Wird gleich nochmal versucht.'; timer = setTimeout(abgleich, 30000); }
   }
   laeuft = false; statusZeigen(); if (nochmal) { nochmal = false; if (offen) timer = setTimeout(abgleich, 1500); }
