@@ -1162,15 +1162,52 @@ const tagVon = s => { const [j, m, t] = s.split('-').map(Number); return Math.fl
 const PRUEF = '2027-01-23';
 let S = laden('bio-stand', null) || { p: {}, d: null, dt: 0, x: [] };
 S.p ||= {}; S.x ||= [];
-let speicherInfo = 'Wird automatisch auf diesem Gerät gespeichert, in diesem Browser.', wolke = null, wolkeTimer = 0, wolkeLaeuft = false;
-const merke = () => { S.z = Date.now(); sichern('bio-stand', S); if (wolke) { clearTimeout(wolkeTimer); wolkeTimer = setTimeout(hochladen, 2500); } };
-async function hochladen() {
-  if (!wolke) return; if (wolkeLaeuft) { wolkeTimer = setTimeout(hochladen, 2500); return; }
-  wolkeLaeuft = true;
-  try { await wolke.set(JSON.parse(JSON.stringify(S))); speicherInfo = 'Wird automatisch in deinem Konto gespeichert.'; }
-  catch { wolke = null; speicherInfo = 'Wird automatisch auf diesem Gerät gespeichert, in diesem Browser.'; }
-  wolkeLaeuft = false;
+// Ein Fortschritt für alle Geräte: Datei im privaten GitHub-Repo, wie beim Planer.
+// Auf dem Gerät liegt nur eine Kopie, damit es auch ohne Netz weitergeht. Im Claude-Artefakt speichert stattdessen das Konto.
+const LAGER = 'https://api.github.com/repos/Julian-sc08/Lernstand/contents/' + 'bio-stand' + '.json';
+let schluesselGh = '', wolke = null, timer = 0, laeuft = false, nochmal = false, offen = false, gitSha = null, abgleichZeit = 0, abgleichInfo = '', keyFehler = '';
+try { schluesselGh = localStorage.getItem('lern-schluessel') || ''; } catch { }
+const imArtefakt = !!window.claude;
+const uhrzeit = z => new Date(z).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const statusText = () => imArtefakt ? (wolke ? 'Wird automatisch in deinem Claude-Konto gespeichert.' : 'Wird auf diesem Gerät gespeichert.') : !schluesselGh ? 'Noch nicht verbunden. Dein Fortschritt bleibt so lange nur auf diesem Gerät.' : abgleichInfo || 'Wird mit GitHub abgeglichen …';
+const statusZeigen = () => { const e = document.querySelector('#sinfo'); if (e) e.textContent = statusText(); };
+const merke = () => { S.z = Date.now(); offen = true; sichern('bio-stand', S); clearTimeout(timer); if (wolke || schluesselGh) timer = setTimeout(abgleich, 3000); };
+const fuerLager = () => JSON.stringify({ p: S.p, l: S.l || {}, x: S.x, d: S.d, dt: S.dt, r: S.r || 0 });
+const ghKopf = () => ({ Authorization: 'Bearer ' + schluesselGh, Accept: 'application/vnd.github+json' });
+async function ghHolen() { // -> Text der Datei oder null, wenn es sie noch nicht gibt
+  const a = await fetch(LAGER + '?t=' + Date.now(), { headers: ghKopf(), cache: 'no-store' });
+  if (a.status === 404) { const repo = await fetch(LAGER.split('/contents/')[0], { headers: ghKopf(), cache: 'no-store' }); if (repo.status === 401) throw { key: 'ungueltig' }; if (!repo.ok) throw { key: 'repo' }; gitSha = null; return null; }
+  if (a.status === 401) throw { key: 'ungueltig' }; if (!a.ok) throw new Error(a.status);
+  const j = await a.json(); gitSha = j.sha; return atob(j.content.replace(/\s/g, ''));
 }
+async function abgleich(schnell) { // holen, zusammenführen, bei Unterschied speichern
+  if (imArtefakt ? !wolke : !schluesselGh) return; if (laeuft) { nochmal = true; return; }
+  laeuft = true; clearTimeout(timer);
+  try {
+    if (wolke) { offen = false; await wolke.set(JSON.parse(fuerLager())); }
+    else for (let v = 0; ; v++) {
+      const vorher = fuerLager(), fern = await ghHolen(); if (fern) { let b = null; try { b = JSON.parse(fern); } catch { } vereinen(b); }
+      const neu = fuerLager(); offen = false; if (neu !== vorher) { sichern('bio-stand', S); auffrischen(); }
+      if (neu === fern) break;
+      const a = await fetch(LAGER, { method: 'PUT', headers: ghKopf(), keepalive: !!schnell && neu.length < 40000, body: JSON.stringify({ message: 'Lernstand ' + 'bio-stand', content: btoa(neu), ...(gitSha ? { sha: gitSha } : {}) }) });
+      if (a.ok) break; offen = true;
+      if (a.status === 401) throw { key: 'ungueltig' }; if (a.status === 403 || a.status === 404) throw { key: 'rechte' };
+      if (![409, 422].includes(a.status) || v > 3) throw new Error(a.status); // 409: ein anderes Gerät war schneller, neu holen
+    }
+    abgleichZeit = Date.now(); abgleichInfo = 'Auf GitHub gespeichert, zuletzt um ' + uhrzeit(abgleichZeit) + ' Uhr.'; keyFehler = '';
+  } catch (e) {
+    offen = true;
+    if (e && e.key) { keyFehler = { ungueltig: 'Dieser Schlüssel gilt nicht oder ist abgelaufen.', repo: 'Der Schlüssel findet das Repository „Lernstand“ nicht. Gibt es das Repository schon, und ist es beim Schlüssel ausgewählt?', rechte: 'Der Schlüssel darf lesen, aber nicht speichern. Er braucht bei „Contents“ die Einstellung „Read and write“.' }[e.key]; abgleichInfo = 'Nicht auf GitHub gespeichert. ' + keyFehler; if (ansicht === 'start') zeige(); }
+    else { abgleichInfo = navigator.onLine === false ? 'Ohne Internet. Wird nachgeholt, sobald du wieder online bist.' : 'GitHub ist gerade nicht erreichbar. Wird gleich nochmal versucht.'; timer = setTimeout(abgleich, 30000); }
+  }
+  laeuft = false; statusZeigen(); if (nochmal) { nochmal = false; if (offen) timer = setTimeout(abgleich, 1500); }
+}
+function auffrischen() { // neuen Stand zeigen, ohne eine laufende Übung zu stören
+  if (sitzung || !['start', 'stoff', 'thema'].includes(ansicht) || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
+  const auf = document.querySelector('#fort')?.open, y = scrollY; zeige(); if (auf && $('#fort')) $('#fort').open = true; scrollTo(0, y);
+}
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (offen) abgleich(true); } else if (Date.now() - abgleichZeit > 4000) abgleich(); });
+addEventListener('online', () => abgleich());
 function vereinen(b) {
   if (!b || typeof b !== 'object') return;
   const rb = Number.isFinite(b.r) ? b.r : 0, rs = S.r || 0; if (rb < rs) return; if (rb > rs) S = { p: {}, d: null, dt: 0, x: [], l: {}, r: rb };
@@ -1188,12 +1225,10 @@ function vereinen(b) {
     const doc = db.collection('data/users/' + id).doc('stand'), snap = await doc.get();
     if (snap.metadata?.fromCache) return;
     if (snap.exists) vereinen(snap.data());
-    wolke = doc; merke(); if (ansicht === 'start') zeige();
+    wolke = doc; merke(); auffrischen();
   } catch { }
 })();
 
-const codeAus = () => 'LT1.' + btoa(JSON.stringify({ a: 'bio-stand', p: S.p, l: S.l || {}, x: S.x, d: S.d, dt: S.dt }));
-const codeEin = s => { try { s = s.replace(/\s/g, ''); if (!s.startsWith('LT1.')) return null; const b = JSON.parse(atob(s.slice(4))); return b && b.a === 'bio-stand' ? b : null; } catch { return null; } };
 try { navigator.storage?.persist?.(); } catch { }
 
 const EINTRAG = {};   // Schlüssel -> {k:Art, th:Thema, d:Daten}
@@ -1260,15 +1295,16 @@ function vStart() {
   setze(`<div class="stapel"><div class="eng"><h1>${tage}</h1><p class="leise">${neu ? 'Die Scheibe zeigt deinen Lernstand. Sie färbt sich von innen nach außen, je mehr du kannst.' : `${proz(gesamt())} % vom Stoff sitzen. ${f ? f + (f === 1 ? ' Aufgabe ist' : ' Aufgaben sind') + ' heute fällig.' : 'Heute ist nichts mehr fällig.'}`}</p></div>
   <div class="start">${scheibe()}<div class="stapel" style="margin-top:14px"><div class="karte reihe zw"><div><h3>${t.name}</h3><p class="leise klein">${lektStand(t.id)} von ${LEKT[t.id].length} Schritten, ${proz(stand(t.id))} % gelernt</p></div><a class="knopf leer" style="text-decoration:none" href="#thema-${t.id}">Öffnen</a></div>
   ${nl ? `<button class="knopf voll" id="lek">Lektion ${lektStand(nl) ? 'weiter' : 'starten'}: ${THEMEN.find(x => x.id === nl).kurz}</button>` : ''}<button class="knopf voll${nl ? ' leer' : ''}" id="los">Tagesrunde starten (${runde} Aufgaben)</button></div></div>
+  ${!imArtefakt && (!schluesselGh || keyFehler) ? `<form class="karte eng" id="verb"><h3>Fortschritt auf allen Geräten</h3><p class="klein">Gib einmal deinen Lernschlüssel ein. Danach wird alles von allein auf GitHub gespeichert und ist auf jedem Gerät gleich.</p><input type="password" id="key" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Lernschlüssel" placeholder="github_pat_…" style="width:100%;min-height:48px;font-size:17px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--leise);background:var(--card)"><button class="knopf">Verbinden</button><p class="klein" role="status" id="kinfo" style="color:var(--rot)">${esc(keyFehler)}</p></form>` : ''}
   <details class="karte"><summary>Prüfungstermin eintragen</summary><div class="eng"><p class="klein">Im Modulhandbuch steht 23.01. bis 13.02.2027 als Prüfungszeitraum. Den genauen Tag findest du im Hochschulportal.</p><label class="klein" for="dat">Dein Termin</label><input type="date" id="dat" value="${esc(S.d || '')}"></div></details>
   <details class="karte" id="fort"><summary>Dein Fortschritt</summary><div class="stapel" style="padding-bottom:6px"><dl class="werte"><div><dt>Lektionsschritte</dt><dd>${THEMEN.reduce((s, x) => s + lektStand(x.id), 0)} von ${THEMEN.reduce((s, x) => s + LEKT[x.id].length, 0)}</dd></div><div><dt>Fragen geübt</dt><dd>${Object.keys(S.p).filter(k => EINTRAG[k]).length} von ${schluessel.length}</dd></div><div><dt>Probetests</dt><dd>${S.x.length}</dd></div></dl>
-  <p class="klein">${speicherInfo}${S.z ? ` Zuletzt am ${new Date(S.z).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr.` : ''}</p>
-  <div class="eng"><h3>Sichern oder auf ein anderes Gerät mitnehmen</h3><p class="klein leise">Kopiere den Code und füge ihn auf dem anderen Gerät hier ein.</p><textarea id="code" style="min-height:92px;font-size:16px;overflow-wrap:anywhere" aria-label="Sicherungscode" placeholder="Code hier einfügen" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><div class="reihe"><button class="knopf" id="kop" style="flex:1">Kopieren</button><button class="knopf leer" id="ein" style="flex:1">Laden</button></div><p class="klein" id="cinfo" role="status"></p></div>
-  <div class="eng" style="border-top:1px solid var(--linie);padding-top:14px"><h3>Von vorn anfangen</h3><p class="klein leise">Löscht Lektionen, Karten, Quiz und Testergebnisse. Dein Prüfungstermin bleibt.</p><button class="knopf leer" id="reset" style="border-color:var(--rot);color:var(--rot)">Fortschritt zurücksetzen</button></div></div></details></div>`, false);
-  auf('#kop', async () => { const c = codeAus(), f = $('#code'); f.value = c; let ok = false; try { await navigator.clipboard.writeText(c); ok = true; } catch { f.focus(); f.select(); try { ok = document.execCommand('copy'); } catch { } } $('#cinfo').textContent = ok ? 'Kopiert. Schick dir den Code zum Beispiel selbst als Nachricht.' : 'Der Code steht im Feld. Markiere und kopiere ihn von Hand.'; });
-  auf('#ein', () => { const b = codeEin($('#code').value); if (!b) { $('#cinfo').textContent = 'Das ist kein gültiger Code. Hast du ihn ganz kopiert?'; return; } b.r = S.r || 0; vereinen(b); merke(); wahlThema = null; vStart(); $('#fort').open = true; $('#cinfo').textContent = 'Geladen. Dein Fortschritt ist zusammengeführt.'; });
+  <p class="klein" id="sinfo" role="status">${esc(statusText())}</p>
+  <div class="eng" style="border-top:1px solid var(--linie);padding-top:14px"><h3>Von vorn anfangen</h3><p class="klein leise">Löscht Lektionen, Karten, Quiz und Testergebnisse. Gilt für alle Geräte. Dein Prüfungstermin bleibt.</p><button class="knopf leer" id="reset" style="border-color:var(--rot);color:var(--rot)">Fortschritt zurücksetzen</button><p class="klein" id="rinfo" role="status"></p></div>${schluesselGh && !imArtefakt ? '<button class="zurueck" id="weg">Dieses Gerät von GitHub trennen</button>' : ''}</div></details></div>`, false);
+  auf('#verb', async (x, ev) => { ev.preventDefault(); const k = $('#key').value.trim(); if (!/^(github_pat_|ghp_)\w{20,}$/.test(k)) { $('#kinfo').textContent = 'Das sieht nicht wie ein Schlüssel aus. Er beginnt mit github_pat_.'; return; }
+    schluesselGh = k; keyFehler = ''; abgleichInfo = ''; x.querySelector('button').textContent = 'Verbinde …'; $('#key').blur(); await abgleich(); if (!keyFehler) { try { localStorage.setItem('lern-schluessel', k); } catch { } } else schluesselGh = ''; if (ansicht === 'start') { zeige(); if (!keyFehler && $('#fort')) $('#fort').open = true; } }, 'submit');
+  auf('#weg', () => { schluesselGh = ''; keyFehler = ''; abgleichInfo = ''; clearTimeout(timer); try { localStorage.removeItem('lern-schluessel'); } catch { } vStart(); });
   auf('#reset', x => { if (!x.dataset.s) { x.dataset.s = 1; x.textContent = 'Wirklich alles löschen? Nochmal tippen'; x.classList.remove('leer'); x.style.background = 'var(--rot)'; x.style.color = 'var(--card)'; setTimeout(() => { if (x.isConnected) { delete x.dataset.s; x.textContent = 'Fortschritt zurücksetzen'; x.classList.add('leer'); x.style.background = ''; x.style.color = 'var(--rot)'; } }, 6000); return; }
-    S = { p: {}, d: S.d, dt: S.dt, x: [], l: {}, r: Date.now() }; X = null; xs(); merke(); rGut = rAlle = 0; wahlThema = null; vStart(); $('#fort').open = true; $('#cinfo').textContent = 'Zurückgesetzt. Du startest wieder bei null.'; });
+    S = { p: {}, d: S.d, dt: S.dt, x: [], l: {}, r: Date.now() }; X = null; xs(); merke(); rGut = rAlle = 0; wahlThema = null; vStart(); $('#fort').open = true; $('#rinfo').textContent = 'Zurückgesetzt. Du startest wieder bei null.'; });
   tippbar('.sek', x => { wahlThema = x.dataset.id; vStart(); app.querySelector(`.sek[data-id="${wahlThema}"]`)?.focus({ preventScroll: true }); });
   auf('#los', () => runden(tagesrunde(), 'Tagesrunde')); auf('#lek', () => location.hash = 'lektion-' + nl);
   auf('#dat', x => { S.d = x.value || null; S.dt = Date.now(); merke(); vStart(); }, 'change');
@@ -1441,6 +1477,7 @@ function vErgebnis() {
   auf('#neu', () => { X = null; xs(); vTest(); });
 }
 zeige();
+abgleich();
 
 }
 </script>
